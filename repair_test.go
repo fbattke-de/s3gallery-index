@@ -239,17 +239,27 @@ func TestKill(t *testing.T) {
 			cache := filepath.Join(dir, "cache")
 			random := rand.New(rand.NewSource(1))
 			killed, leftovers := 0, 0
-			for i := range 60 {
-				if i%6 == 0 {
-					_ = os.RemoveAll(out)
-					_ = os.RemoveAll(cache)
-				}
+			start := func() *exec.Cmd {
 				c := exec.Command(os.Args[0], "-test.run=^TestKilledRun$")
 				c.Env = append(os.Environ(), "KILL_LIBRARY="+lib, "KILL_CACHE="+cache, "KILL_IN_PLACE="+inPlace)
 				if err := c.Start(); err != nil {
 					t.Fatal(err)
 				}
-				timer := time.AfterFunc(time.Duration(20+random.Intn(400))*time.Millisecond, func() { _ = c.Process.Kill() })
+				return c
+			}
+			// how long a run takes depends on the computer
+			begin := time.Now()
+			if err := start().Wait(); err != nil {
+				t.Fatal(err)
+			}
+			full := time.Since(begin)
+			for i := range 60 {
+				if i%6 == 0 {
+					_ = os.RemoveAll(out)
+					_ = os.RemoveAll(cache)
+				}
+				c := start()
+				timer := time.AfterFunc(time.Duration(random.Int63n(int64(full))), func() { _ = c.Process.Kill() })
 				if c.Wait() != nil {
 					killed++
 				}
