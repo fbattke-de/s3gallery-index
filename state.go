@@ -218,6 +218,10 @@ func (a *app) restore(ctx context.Context, files []*file) (int, error) {
 			return n, errStopped
 		}
 		data, err := a.read(ctx, ix.Packs[pack].Name)
+		if errors.Is(err, fs.ErrorObjectNotFound) || err == nil && len(data) != int(ix.Packs[pack].Size) {
+			log.Printf("%s is missing or damaged. Its photos are processed again.", ix.Packs[pack].Name)
+			continue
+		}
 		if err != nil {
 			return n, err
 		}

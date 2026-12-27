@@ -39,7 +39,8 @@ The index is a folder named `.s3gallery` at the top of the photo library. The in
 
 `<hash>` is the first 8 bytes of the SHA-256 of the file's content, as 16 lowercase hexadecimal digits. A file with a
 hash in its name can be cached for as long as the current index refers to it. A changed index gets a new file with a
-new name, and `manifest.json` is the only file that is ever overwritten.
+new name, and `manifest.json` is the only file that is ever overwritten, apart from the repair of
+[damaged files](#damaged-packs).
 
 The folder can also hold files that the current index does not refer to: older ones that will be deleted later
 ([section 7](#7-writing-and-updating)), and packs of a run that has not finished yet. A reader starts at
@@ -284,7 +285,7 @@ one. It always uses the folder `.s3gallery` in the library that the user has cho
 The indexer writes the files in this order:
 
 1. Preview packs, already while the photos are being processed.
-2. Thumbnail packs that do not exist yet.
+2. Thumbnail packs that do not exist yet or are damaged.
 3. The new index file.
 4. `manifest.json`.
 
@@ -296,8 +297,11 @@ contains only the photos that are finished, including those from earlier runs. A
 older ones are missing. In exchange for being early, one detail can be incomplete: the *size* of a preview pack can be
 `0`. If the run is stopped, the last published index stays valid.
 
-The files are not written to a temporary name first. On a local disk, a reader that runs at the same time can see an
-incomplete `manifest.json`, and should then read it again.
+If the index folder is local, every file is first written completely under a temporary name ending in `.tmp`, saved to
+the disk and then renamed. So a file with a name from [section 1](#1-overview) is always complete, even if the indexer
+is killed or the power fails. The temporary files are in the indexer's cache, outside of the library. Only if the cache
+is on another file system, they are in the index folder next to the final file. After a hard stop, one can be left
+there; readers ignore it, and the next run deletes it.
 
 ### Old files
 
@@ -325,11 +329,23 @@ rclone sync /path/to/library remote:
 The first command uploads everything but the manifest and deletes nothing. The second one uploads the manifest and then
 deletes what is no longer in the library. Do not run the indexer in between or during the upload.
 
+If the cache is on another file system than the library, run the indexer again after a hard stop before uploading, or
+add `--exclude "/.s3gallery/**.tmp"` to both commands. Otherwise an unfinished file is uploaded, too. That does no harm,
+and the first upload after the next run deletes it again.
+
 ### Damaged packs
 
-The indexer only checks whether a pack with the right name exists, not its size or content. To repair a damaged pack,
-delete it and run the indexer again: a thumbnail pack is written again from the cache, and for a preview pack its photos
-are processed again.
+Every run compares the sizes of the files and repairs those that were cut off or are empty:
+
+- A thumbnail pack or index file with another size than expected is written again under the same name. If the cache is
+  lost, too, the photos of a damaged thumbnail pack are processed again.
+- A preview pack is damaged if it ends before the last picture that is still in use. All its photos are processed again
+  and get a new pack. If that has another name, the damaged one is deleted like other [old files](#old-files).
+  A cut in a part that no photo uses is not noticed and does no harm.
+
+The indexer does not read the content, as that would mean downloading everything from a remote. So it does not notice a
+file that has the right size but wrong bytes. A program can check that with the hash in the name. To repair such a file,
+delete it and run the indexer again.
 
 ### Which files are processed again
 
@@ -338,7 +354,7 @@ the previous run. The content is not compared. It is also processed again if
 
 - `settings` has changed. The only exception are files that need no preview, neither before nor now, as long as the
   thumbnail size is the same;
-- its preview pack is missing in the index folder;
+- its preview pack is missing in the index folder or [damaged](#damaged-packs);
 - it could not be read before and `--retry-failed` is given.
 
 If a path is new, but size, time and extension match a known file, it counts as moved or copied and is not processed

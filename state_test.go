@@ -22,7 +22,6 @@ import (
 func TestTakeOver(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("TMPDIR", dir)
-	t.Setenv("RCLONE_CONFIG", filepath.Join(dir, "none"))
 	configfile.Install()
 	lib, cache := filepath.Join(dir, "lib"), filepath.Join(dir, "cache")
 	noise := image.NewRGBA(image.Rect(0, 0, 900, 600))

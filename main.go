@@ -97,6 +97,7 @@ type app struct {
 	files         []*file
 	memory        *memory
 	previews      *previewWriter
+	staging       staging
 	progress      progress
 	summary       summary
 }
@@ -229,6 +230,7 @@ func (a *app) run(ctx context.Context, cache, only string, jobs int, every time.
 		return err
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
+	a.staging.dir = tmp
 	// also for the tools started from here
 	for k, v := range map[string]string{"TMPDIR": tmp, "MAGICK_TEMPORARY_PATH": tmp, "MAGICK_MEMORY_LIMIT": "400MiB", "MAGICK_MAP_LIMIT": "400MiB", "MAGICK_THREAD_LIMIT": "1"} {
 		if err = os.Setenv(k, v); err != nil {
@@ -254,6 +256,7 @@ func (a *app) run(ctx context.Context, cache, only string, jobs int, every time.
 	if err != nil {
 		return err
 	}
+	a.removeUnfinished(ctx, existing)
 	todo, err := a.outdated(ctx, retry, existing)
 	if err != nil {
 		return err
@@ -316,7 +319,7 @@ func (a *app) checkDest(ctx context.Context) error {
 		return fmt.Errorf("index folder: %w", err)
 	}
 	for _, e := range entries {
-		if n := e.Remote(); !ours(n) && n != "packs" && n != "previews" {
+		if n := e.Remote(); !ours(n) && !isUnfinished(n) && n != "packs" && n != "previews" {
 			return fmt.Errorf("%s contains %q, which is not part of an index. Please choose an empty folder", a.dest, n)
 		}
 	}
@@ -422,25 +425,38 @@ func getRecord(tx *bolt.Tx, path string) *record {
 }
 
 func (a *app) outdated(ctx context.Context, retry bool, existing map[string]int64) (todo []*file, err error) {
-	err = a.db.View(func(tx *bolt.Tx) error {
-		for _, f := range a.files {
+	records := make([]*record, len(a.files))
+	packs := previewNeeds{}
+	if err = a.db.View(func(tx *bolt.Tx) error {
+		for i, f := range a.files {
 			if ctx.Err() != nil {
 				return errStopped
 			}
-			r := getRecord(tx, f.path)
-			if r == nil || r.Size != f.size || r.RemoteTime != f.mtime || r.PreviewSet != a.previewSet() ||
-				retry && r.Failed != "" || r.PrevPack != "" && existing[r.PrevPack] == 0 {
-				todo = append(todo, f)
-				if r == nil {
-					a.summary.added++
-				} else {
-					a.summary.changed++
-				}
-			}
+			records[i] = getRecord(tx, f.path)
+			packs.add(records[i])
 		}
 		return nil
-	})
-	return todo, err
+	}); err != nil {
+		return nil, err
+	}
+	for name, n := range packs {
+		if have, ok := existing[name]; ok && have < n {
+			log.Printf("%s is damaged: it has %d bytes instead of at least %d. Its photos are processed again.", name, have, n)
+		}
+	}
+	for i, f := range a.files {
+		r := records[i]
+		if r == nil || r.Size != f.size || r.RemoteTime != f.mtime || r.PreviewSet != a.previewSet() ||
+			retry && r.Failed != "" || !packs.complete(r.PrevPack, existing) {
+			todo = append(todo, f)
+			if r == nil {
+				a.summary.added++
+			} else {
+				a.summary.changed++
+			}
+		}
+	}
+	return todo, nil
 }
 
 func (a *app) processAll(ctx context.Context, todo []*file, jobs int, every time.Duration) error {
@@ -559,6 +575,13 @@ func (a *app) put(ctx context.Context, name string, data []byte) (err error) {
 		if try > 0 {
 			time.Sleep(time.Duration(try) * time.Second)
 		}
+		if a.out.Features().IsLocal {
+			if err = a.staging.write(filepath.Join(a.out.Root(), filepath.FromSlash(name)), data); err == nil {
+				a.summary.wrote(len(data))
+				return nil
+			}
+			continue
+		}
 		info := object.NewStaticObjectInfo(name, time.Now(), int64(len(data)), true, nil, nil)
 		if name == index.ManifestName {
 			// overwrite in place where the backend distinguishes put and update
@@ -662,8 +685,8 @@ func (a *app) publish(ctx context.Context, final bool) error {
 		return list[i].f.path > list[j].f.path
 	})
 
-	// Oldest first: new photos only touch the last pack of a month. Storage providers such
-	// as Wasabi keep charging for replaced objects, so packs should rarely change.
+	// Oldest first: new photos only touch the last pack of a month. Some storage
+	// providers keep charging for replaced objects, so packs should rarely change.
 	ix := &index.Index{Library: a.library}
 	dirs, towns, previewPacks := map[string]uint32{}, map[string]int32{}, map[string]int32{}
 	used := map[string]bool{index.ManifestName: true}
@@ -677,7 +700,10 @@ func (a *app) publish(ctx context.Context, final bool) error {
 		sum := sha256.Sum256(pack.Bytes())
 		name := fmt.Sprintf("packs/%s-%s.pack", month, hex.EncodeToString(sum[:8]))
 		used[name] = true
-		if existing[name] == 0 {
+		if have, ok := existing[name]; !ok || have != int64(pack.Len()) {
+			if ok {
+				log.Printf("%s is damaged: it has %d bytes instead of %d. Writing it again.", name, have, pack.Len())
+			}
 			if err := a.put(ctx, name, pack.Bytes()); err != nil {
 				return err
 			}
@@ -783,11 +809,14 @@ func (a *app) publish(ctx context.Context, final bool) error {
 	}
 	a.summary.indexSize, a.summary.thumbs, a.summary.previews = m.IndexSize, m.PackBytes, previewBytes
 	used[m.Index] = true
-	if old, err := a.readManifest(ctx); err == nil && existing[m.Index] > 0 && old.Index == m.Index && old.Settings == m.Settings {
+	if old, err := a.readManifest(ctx); err == nil && existing[m.Index] == m.IndexSize && old.Index == m.Index && old.Settings == m.Settings {
 		if final {
 			a.progress.end("it is up to date")
 		}
 	} else {
+		if have, ok := existing[m.Index]; ok && have != m.IndexSize {
+			log.Printf("%s is damaged: it has %d bytes instead of %d. Writing it again.", m.Index, have, m.IndexSize)
+		}
 		if err := a.put(ctx, m.Index, buf.Bytes()); err != nil {
 			return err
 		}
@@ -818,7 +847,7 @@ func (a *app) cleanup(ctx context.Context, existing map[string]int64, used map[s
 		b := tx.Bucket(orphanBucket)
 		var back [][]byte
 		if err := b.ForEach(func(k, _ []byte) error {
-			if used[string(k)] || existing[string(k)] == 0 {
+			if _, ok := existing[string(k)]; used[string(k)] || !ok {
 				back = append(back, bytes.Clone(k))
 			}
 			return nil

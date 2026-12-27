@@ -155,10 +155,25 @@ func isLegacyPreview(name string) bool {
 	return strings.HasPrefix(name, "previews/") && strings.HasSuffix(name, ".jpg")
 }
 
+// previewNeeds is how long every preview pack has to be at least, for the photos that refer to it.
+type previewNeeds map[string]int64
+
+func (n previewNeeds) add(r *record) {
+	if r != nil && r.PrevPack != "" {
+		n[r.PrevPack] = max(n[r.PrevPack], int64(r.PrevOff)+int64(r.PrevLen), 1)
+	}
+}
+
+// complete tells whether a pack is there and not cut off. No pack at all is fine, too.
+func (n previewNeeds) complete(pack string, existing map[string]int64) bool {
+	return pack == "" || existing[pack] >= n[pack]
+}
+
 // mergePreviews rewrites packs of which little is left, be it because they were small
 // from the start or because photos were changed or deleted.
 func (a *app) mergePreviews(ctx context.Context, existing map[string]int64) error {
 	live := map[string]int64{}
+	needs := previewNeeds{}
 	users := map[string][]string{}
 	if err := a.db.View(func(tx *bolt.Tx) error {
 		for _, f := range a.files {
@@ -166,6 +181,7 @@ func (a *app) mergePreviews(ctx context.Context, existing map[string]int64) erro
 				return errStopped
 			}
 			if r := getRecord(tx, f.path); r != nil && r.PrevPack != "" {
+				needs.add(r)
 				live[r.PrevPack] += int64(r.PrevLen)
 				users[r.PrevPack] = append(users[r.PrevPack], f.path)
 			}
@@ -177,7 +193,8 @@ func (a *app) mergePreviews(ctx context.Context, existing map[string]int64) erro
 	var small []string
 	wasted := false
 	for name, n := range live {
-		if n < previewPackMin {
+		// a damaged one is left here if its photos could not be processed; the next run tries again
+		if n < previewPackMin && needs.complete(name, existing) {
 			small = append(small, name)
 			wasted = wasted || n < existing[name]/2
 		}

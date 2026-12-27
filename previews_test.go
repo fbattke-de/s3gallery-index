@@ -22,7 +22,6 @@ import (
 func TestPreviewPacks(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("TMPDIR", dir)
-	t.Setenv("RCLONE_CONFIG", filepath.Join(dir, "none"))
 	configfile.Install()
 	lib := filepath.Join(dir, "lib")
 	out := filepath.Join(lib, index.FolderName)

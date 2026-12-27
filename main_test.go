@@ -11,10 +11,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rclone/rclone/fs/config"
 	"github.com/rclone/rclone/fs/config/configfile"
 
 	"github.com/fbattke-de/s3gallery-index/index"
 )
+
+// The tests must not read the rclone configuration of whoever runs them.
+func TestMain(m *testing.M) {
+	if err := config.SetConfigPath(""); err != nil {
+		panic(err)
+	}
+	os.Exit(m.Run())
+}
 
 func TestRecordKeepsMetadata(t *testing.T) {
 	var b bytes.Buffer
@@ -83,7 +92,6 @@ func TestSeparate(t *testing.T) {
 func TestPublishIsIncrementalAndGuarded(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("TMPDIR", dir) // run changes it
-	t.Setenv("RCLONE_CONFIG", filepath.Join(dir, "none"))
 	configfile.Install()
 	lib, out := filepath.Join(dir, "lib"), filepath.Join(dir, "lib", index.FolderName)
 	pic, _ := encode(image.NewRGBA(image.Rect(0, 0, 40, 30)), 80, nil)
