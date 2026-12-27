@@ -92,18 +92,30 @@ func process(ctx context.Context, path, name string, size int64, thumbPx, previe
 	}
 	orient := readExif(data, &res.Meta)
 	img, icc, err := decode(ctx, path, e, data, &orient)
+	developed := false
+	var full image.Point
+	if err != nil && canBeTIFF(e) && ctx.Err() == nil {
+		if m, size, derr := develop(ctx, data, previewPx, &res.Meta); derr == nil {
+			img, full, developed, err = m, size, true, nil
+		}
+	}
 	if err != nil {
 		return res, err
 	}
-	b := img.Bounds()
-	res.W, res.H = uint32(b.Dx()), uint32(b.Dy())
+	if !developed {
+		full = img.Bounds().Size()
+	}
+	res.W, res.H = uint32(full.X), uint32(full.Y)
 	if orient >= 5 {
 		res.W, res.H = res.H, res.W
 	}
-	long := max(b.Dx(), b.Dy())
+	long := max(full.X, full.Y)
 	src := img
 	if typ != index.TypeGIF && (!phoneCanOpen(e) || size > previewOver) {
-		small := shrink(img, previewPx)
+		small := img
+		if !developed { // that is small enough already
+			small = shrink(img, previewPx)
+		}
 		pv, err := encode(orientate(small, orient), previewQuality, icc)
 		if err != nil {
 			return res, err

@@ -187,6 +187,11 @@ reader has to use the time zone of that computer. Dates of videos have their own
 *height* are also those of the upright picture. An original keeps its EXIF orientation, so whoever shows it has to
 apply it. For RAW files, *width* and *height* are those of the JPEG embedded in the file, if there is one.
 
+**RAW files without an embedded JPEG** can be DNG files that a program wrote, such as panoramas. If nothing else can read
+them and they hold a finished picture with three colors per pixel, the indexer converts it to sRGB with the black and
+white level, white balance, color matrix and exposure in the file. *Width* and *height* are then those of that picture,
+and without an EXIF date, *taken* is the one in the XMP metadata. The pattern of a camera sensor is not converted.
+
 **Unreadable files** are listed, too, with *pack* `-1` and *length* `0`, for example damaged photos or formats for which
 a tool is missing. Their size in pixels and color are usually `0`.
 
@@ -229,6 +234,8 @@ The layout is the same: JPEG files one after the other.
 - JPEG, quality 80, longer side at most 1600 pixels by default (second number in `settings`), not enlarged,
   transparent areas white. The color profile of a JPEG original is kept if it has at most 65,000 bytes and is not
   sRGB.
+- Converted RAW files without an embedded JPEG can be larger if they are very wide or high: the shorter side gets up to
+  half the preview size (800 pixels), as long as the longer one has at most 2.5 times the preview size (4000 pixels).
 - An item has a preview if it is an image or RAW file that could be read, and
   - its format is one that Android does not open everywhere: anything except jpg, jpeg, png, webp and bmp; or
   - it is larger than the limit (third number in `settings`, 1,000,000 bytes by default) **and** the preview has less

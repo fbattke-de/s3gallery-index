@@ -18,9 +18,9 @@ With [Go](https://go.dev/dl/) 1.27.5 or newer:
 
     go install github.com/fbattke-de/s3gallery-index@latest
 
-HEIC, RAW and videos also need these tools (Debian and Ubuntu):
+HEIC, RAW and videos also need these tools, some DNG files such as panoramas ImageMagick (Debian and Ubuntu):
 
-    sudo apt install ffmpeg libimage-exiftool-perl libheif-examples libheif-plugin-libde265
+    sudo apt install ffmpeg libimage-exiftool-perl libheif-examples libheif-plugin-libde265 imagemagick
 
 ## Use
 

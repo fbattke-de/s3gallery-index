@@ -459,6 +459,11 @@ func (a *app) outdated(ctx context.Context, retry bool, existing map[string]int6
 			if a.examine(ctx, f, f.local, r); ctx.Err() != nil {
 				return nil, errStopped
 			}
+			if r.Content == contentMedia && canBeTIFF(ext(f.path)) { // older versions could not develop it
+				todo = append(todo, f)
+				a.summary.count(f.path, &a.summary.changed)
+				continue
+			}
 			if r.Content != "" {
 				if err := a.store([]pending{{f.path, r, nil}}); err != nil {
 					return nil, err
