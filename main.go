@@ -66,7 +66,8 @@ type record struct {
 	PrevPack         string // "" : none
 	PrevOff, PrevLen uint32
 	PreviewSet       string // settings the preview was made with
-	Failed           string
+	Failed           string // why there is no thumbnail
+	Content          string // of a failed file, see contentOf; empty if not known yet
 	Meta
 }
 
@@ -288,7 +289,7 @@ func (a *app) run(ctx context.Context, cache, only string, jobs int, every time.
 		return err
 	}
 	a.progress.end("")
-	a.summary.print(len(a.files), strings.TrimSuffix(dbPath, ".db")+"-failed.txt")
+	a.summary.print(len(a.files), strings.TrimSuffix(dbPath, ".db"))
 	return nil
 }
 
@@ -450,9 +451,18 @@ func (a *app) outdated(ctx context.Context, retry bool, existing map[string]int6
 			retry && r.Failed != "" || !packs.complete(r.PrevPack, existing) {
 			todo = append(todo, f)
 			if r == nil {
-				a.summary.added++
+				a.summary.count(f.path, &a.summary.added)
 			} else {
-				a.summary.changed++
+				a.summary.count(f.path, &a.summary.changed)
+			}
+		} else if r.Failed != "" && r.Content == "" { // from an older version, or it could not be read
+			if a.examine(ctx, f, f.local, r); ctx.Err() != nil {
+				return nil, errStopped
+			}
+			if r.Content != "" {
+				if err := a.store([]pending{{f.path, r, nil}}); err != nil {
+					return nil, err
+				}
 			}
 		}
 	}
@@ -562,12 +572,15 @@ func (a *app) processOne(ctx context.Context, f *file) (bad bool, err error) {
 	rec.Meta = res.Meta
 	if perr != nil {
 		rec.Failed = perr.Error()
-		log.Printf("%s: %v", f.path, perr)
+		if a.examine(ctx, f, local, rec); ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		log.Printf("%s: %s", f.path, rec.Failed)
 	}
 	if res.thumb == nil {
 		res.thumb = []byte{} // an old one must not stay
 	}
-	return perr != nil, a.previews.save(ctx, f.path, rec, res.thumb, res.preview)
+	return perr != nil && rec.Content != contentOther, a.previews.save(ctx, f.path, rec, res.thumb, res.preview)
 }
 
 func (a *app) put(ctx context.Context, name string, data []byte) (err error) {
@@ -649,12 +662,19 @@ func (a *app) publish(ctx context.Context, final bool) error {
 	}
 
 	var list []entry
+	left := 0
 	if err := a.db.View(func(tx *bolt.Tx) error {
 		for _, f := range a.files {
 			if ctx.Err() != nil {
 				return errStopped
 			}
 			if r := getRecord(tx, f.path); r != nil && r.Size == f.size {
+				if r.Content == contentOther {
+					if left++; final {
+						a.summary.leaveOut(f.path, r.Failed)
+					}
+					continue
+				}
 				t := r.Taken
 				if t == 0 {
 					t = dateFromName(filepath.Base(f.path))
@@ -673,6 +693,9 @@ func (a *app) publish(ctx context.Context, final bool) error {
 		return err
 	}
 	if len(list) == 0 {
+		if final && left > 0 {
+			return errors.New("no photos found, nothing changed")
+		}
 		return nil
 	}
 	if final {

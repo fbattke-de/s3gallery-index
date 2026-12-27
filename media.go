@@ -135,6 +135,9 @@ func decode(ctx context.Context, path, e string, data []byte, orient *int) (imag
 			return img, iccProfile(data), nil
 		}
 	}
+	if isDocument(data) {
+		return nil, nil, errDocument
+	}
 	// Go can't read it: let an installed tool turn it into a JPEG.
 	tmp, err := os.MkdirTemp("", "s3gallery-")
 	if err != nil {

@@ -187,12 +187,17 @@ reader has to use the time zone of that computer. Dates of videos have their own
 *height* are also those of the upright picture. An original keeps its EXIF orientation, so whoever shows it has to
 apply it. For RAW files, *width* and *height* are those of the JPEG embedded in the file, if there is one.
 
-**Unreadable files** are listed, too, with *pack* `-1` and *length* `0`. Their size in pixels and color are usually
-`0`.
+**Unreadable files** are listed, too, with *pack* `-1` and *length* `0`, for example damaged photos or formats for which
+a tool is missing. Their size in pixels and color are usually `0`.
 
 **What is not listed:** empty files, other file types, everything in hidden files and folders (a name that starts with
-`.`), the folders `Originals` and `.picasaoriginals`, and whatever the user excluded. The index is therefore not a
-complete list of the library.
+`.`), the folders `Originals` and `.picasaoriginals`, and whatever the user excluded. Files that only have the name of a
+photo or video are not listed either, such as a text called `notes.jpg`. The index is therefore not a complete list of
+the library.
+
+To find those, the indexer looks at the first 64 KB of files that it could not read. If they do not start like any known
+image or video format, the file is left out. A file that starts with zeros only is probably a damaged photo and stays.
+PDF and PostScript files are never made into a picture.
 
 ## 4. Thumbnail packs
 
@@ -355,7 +360,7 @@ the previous run. The content is not compared. It is also processed again if
 - `settings` has changed. The only exception are files that need no preview, neither before nor now, as long as the
   thumbnail size is the same;
 - its preview pack is missing in the index folder or [damaged](#damaged-packs);
-- it could not be read before and `--retry-failed` is given.
+- it could not be read before, or was left out because it is no photo or video, and `--retry-failed` is given.
 
 If a path is new, but size, time and extension match a known file, it counts as moved or copied and is not processed
 again. If several files match, the name has to be the same, too.

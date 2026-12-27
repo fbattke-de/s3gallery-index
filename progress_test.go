@@ -50,12 +50,13 @@ func TestFormat(t *testing.T) {
 }
 
 func TestSummary(t *testing.T) {
-	list := filepath.Join(t.TempDir(), "failed.txt")
+	base := filepath.Join(t.TempDir(), "cache")
+	list := base + "-failed.txt"
 	s := &summary{start: time.Now(), added: 20, changed: 1, moved: 2, restored: 3}
 	for i := range 15 {
 		s.fail(fmt.Sprintf("%02d.jpg", i), "bad\npicture")
 	}
-	text := strings.Join(s.lines(1026, list), "\n")
+	text := strings.Join(s.lines(1026, base), "\n")
 	for _, want := range []string{"1,026 photos", "      20 new", "   1,000 unchanged", "  09.jpg: bad picture\n  ... and 5 more", list} {
 		if !strings.Contains(text, want) {
 			t.Errorf("no %q in\n%s", want, text)
@@ -65,7 +66,7 @@ func TestSummary(t *testing.T) {
 		t.Errorf("%s", b)
 	}
 	s.failures = nil
-	s.lines(1026, list)
+	s.lines(1026, base)
 	if _, err := os.Stat(list); err == nil {
 		t.Error("the old list is still there")
 	}

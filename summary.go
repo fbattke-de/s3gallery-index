@@ -14,8 +14,8 @@ import (
 	"github.com/fbattke-de/s3gallery-index/index"
 )
 
-// at most this many unreadable files are shown, all of them are in a file
-const failuresShown = 10
+// at most this many unreadable or left out files are shown, all of them are in a file
+const filesShown = 10
 
 // summary collects what a run did.
 type summary struct {
@@ -29,6 +29,8 @@ type summary struct {
 	indexSize, thumbs, previews int64
 	mu                          sync.Mutex
 	failures                    map[string]string // reason by path, also from previous runs
+	leftOut                     map[string]string // the same for files that are no photos or videos
+	counted                     map[string]*int   // added or changed, by path
 }
 
 func (s *summary) wrote(n int) {
@@ -45,6 +47,26 @@ func (s *summary) fail(path, reason string) {
 		s.failures = map[string]string{}
 	}
 	s.failures[path] = strings.Join(strings.Fields(reason), " ")
+}
+
+func (s *summary) count(path string, n *int) {
+	if s.counted == nil {
+		s.counted = map[string]*int{}
+	}
+	s.counted[path] = n
+	*n++
+}
+
+// leaveOut takes a file out of the numbers of photos.
+func (s *summary) leaveOut(path, reason string) {
+	if s.leftOut == nil {
+		s.leftOut = map[string]string{}
+	}
+	s.leftOut[path] = reason
+	if n := s.counted[path]; n != nil {
+		*n--
+		delete(s.counted, path)
+	}
 }
 
 // published returns the paths of the last published index, nil when there is none.
@@ -68,8 +90,9 @@ func (a *app) published(ctx context.Context) map[string]bool {
 	return paths
 }
 
-// lines describes the finished run. The complete list of failures goes to the file failed.
-func (s *summary) lines(files int, failed string) []string {
+// lines describes the finished run. The complete lists of files go to base-failed.txt and base-left-out.txt.
+func (s *summary) lines(files int, base string) []string {
+	files -= len(s.leftOut)
 	unchanged := files - s.added - s.changed - s.moved - s.copied - s.restored
 	l := []string{fmt.Sprintf("Finished in %s: %s photos and videos", duration(time.Since(s.start)), number(files))}
 	for _, c := range []struct {
@@ -90,31 +113,37 @@ func (s *summary) lines(files int, failed string) []string {
 	} else {
 		l = append(l, fmt.Sprintf("Written to the index folder: %s files, %s", number(s.writtenFiles), size(s.writtenBytes)))
 	}
-	if len(s.failures) == 0 {
-		_ = os.Remove(failed)
-		return l
+	l = append(l, listed("Without a thumbnail, because they could not be read: %s. --retry-failed tries them again.", s.failures, base+"-failed.txt")...)
+	return append(l, listed("Left out of the index, because they are no photos or videos: %s", s.leftOut, base+"-left-out.txt")...)
+}
+
+// listed shows the first files and writes all of them to the file complete.
+func listed(title string, files map[string]string, complete string) (l []string) {
+	if len(files) == 0 {
+		_ = os.Remove(complete)
+		return nil
 	}
 	var all []string
-	for path, reason := range s.failures {
+	for path, reason := range files {
 		all = append(all, path+": "+reason)
 	}
 	sort.Strings(all)
-	l = append(l, fmt.Sprintf("Without a thumbnail, because they could not be read: %s. --retry-failed tries them again.", number(len(all))))
+	l = append(l, fmt.Sprintf(title, number(len(all))))
 	for i, f := range all {
-		if i == failuresShown {
+		if i == filesShown {
 			l = append(l, fmt.Sprintf("  ... and %s more", number(len(all)-i)))
 			break
 		}
 		l = append(l, "  "+f)
 	}
-	if err := os.WriteFile(failed, []byte(strings.Join(all, "\n")+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(complete, []byte(strings.Join(all, "\n")+"\n"), 0o600); err != nil {
 		return append(l, fmt.Sprintf("The complete list could not be saved: %v", err))
 	}
-	return append(l, "Complete list: "+failed)
+	return append(l, "Complete list: "+complete)
 }
 
-func (s *summary) print(files int, failed string) {
-	for _, l := range s.lines(files, failed) {
+func (s *summary) print(files int, base string) {
+	for _, l := range s.lines(files, base) {
 		log.Print(l)
 	}
 }

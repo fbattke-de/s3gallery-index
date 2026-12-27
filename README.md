@@ -36,6 +36,9 @@ Run both commands again after adding photos. Only new and changed files are proc
 - **Stop at any time:** press Ctrl+C, the next run continues.
 - **Damaged files:** files in `.s3gallery` that are missing or were cut off, for example by a power failure, are repaired by
   the next run.
+- **Not a photo or video:** a file that can't be read is checked by its content. If it only has the name of a photo, such as
+  a text called `notes.jpg`, it is left out and named at the end of the run. Damaged photos stay in the index, without a
+  thumbnail.
 - **Leave files out:** `--exclude 'pattern'`. Use the same patterns as in your sync, or the app lists files that are not
   on S3.
 - **Use less of the computer:** `--jobs 2` and `--memory 1000` (MB).
